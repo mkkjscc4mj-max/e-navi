@@ -1,0 +1,1 @@
+{ "name": "e-navi", "private": true, "type": "module", "scripts": { "test": "node --test" } }

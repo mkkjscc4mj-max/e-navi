@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>E-Navi</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Navigation mit Ladesäulen von EWE Go und Partnern">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="E-Navi">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://tiles.openfreemap.org https://valhalla1.openstreetmap.de https://photon.komoot.io; img-src 'self' data: blob: https://tiles.openfreemap.org; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="map" aria-label="Karte"></div>
+
+<header id="top">
+  <button id="openSearch" class="bar"><span id="destName">Wohin möchtest du?</span><small id="busy" hidden>Rechnet …</small></button>
+  <div id="step" class="bar" hidden><strong id="stepKm"></strong><span id="stepText"></span></div>
+</header>
+
+<button id="center" aria-label="Auf meinen Standort zentrieren"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M21 3 3 10.5l7.5 3L13.5 21z"/></svg></button>
+
+<main id="panel">
+  <div id="note" class="box warn" role="status" hidden></div>
+  <div id="advice" class="box" aria-live="polite" hidden><strong></strong><span></span></div>
+  <div class="two" id="tiles">
+    <button id="openCar" class="tile"><b id="carName"></b><i>Auto ändern</i></button>
+    <button id="openRange" class="tile"><b id="rangeText"></b><i>Reichweite eingeben</i></button>
+  </div>
+  <div id="charging" hidden>
+    <label for="charged">Ladestand nach dem Laden <output id="chargedOut">80 %</output></label>
+    <input id="charged" type="range" min="10" max="100" value="80">
+  </div>
+  <button id="go" class="big" hidden></button>
+  <div class="two" id="more" hidden><button id="noStop" class="big plain">Ohne Stopp</button><button id="cancel" class="big plain">Abbrechen</button></div>
+</main>
+
+<dialog id="dSearch" aria-labelledby="tSearch">
+  <form method="dialog"><h2 id="tSearch">Wohin möchtest du?</h2><button class="x" aria-label="Schließen">✕</button></form>
+  <form id="fSearch"><label for="q" class="sr">Ort oder Adresse</label><input id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Ort oder Adresse"><button class="big" id="findAddress">Adresse suchen</button></form>
+  <p id="searchNote" role="status"></p>
+  <ul id="hits"></ul>
+</dialog>
+
+<dialog id="dRange" aria-labelledby="tRange">
+  <form method="dialog"><h2 id="tRange">Wie weit kommst du noch?</h2><button class="x" aria-label="Schließen">✕</button></form>
+  <div class="count"><button id="less" aria-label="10 Kilometer weniger">−</button><label><input id="km" type="text" inputmode="numeric" maxlength="3" aria-label="Restkilometer"> km</label><button id="plus" aria-label="10 Kilometer mehr">+</button></div>
+  <div class="four" id="quick"></div>
+  <button id="findNear" class="big">Nächste Säule suchen</button>
+  <button id="takeRange" class="big plain">Nur übernehmen</button>
+</dialog>
+
+<dialog id="dCar" aria-labelledby="tCar">
+  <form method="dialog"><h2 id="tCar">Auto und Laden</h2><button class="x" aria-label="Schließen">✕</button></form>
+  <label for="car">Fahrzeug</label><select id="car"></select>
+  <div class="two"><div><label for="kwh">Akku nutzbar (kWh)</label><input id="kwh" type="number" inputmode="decimal" min="15" max="130" step="1"></div><div><label for="use">Verbrauch (kWh/100 km)</label><input id="use" type="number" inputmode="decimal" min="10" max="40" step="0.5"></div></div>
+  <label for="soc">Ladestand <output id="socOut"></output></label><input id="soc" type="range" min="0" max="100">
+  <label for="reserve">Reserve <output id="reserveOut"></output></label><input id="reserve" type="range" min="5" max="40" step="5">
+  <label class="check"><input id="partners" type="checkbox"> Ladepartner anzeigen</label>
+  <label class="check"><input id="voice" type="checkbox"> Sprachansagen</label>
+  <p id="full"></p>
+  <details><summary>Daten und Datenschutz</summary>
+    <p>Säulen: Ladesäulenregister der Bundesnetzagentur, Stand 08.12.2026. Ob eine Säule frei ist und ob dein Tarif gilt, zeigt die EWE-Go-App.</p>
+    <p>Für die Route gehen dein Standort und dein Ziel an den Routendienst des FOSSGIS e. V., für die Adresssuche der Suchtext und dein ungefährer Standort an Photon (komoot), für die Karte der Ausschnitt an OpenFreeMap. Einstellungen bleiben auf diesem Gerät.</p>
+  </details>
+</dialog>
+
+<dialog id="dStation" aria-labelledby="sName">
+  <form method="dialog"><h2 id="sName"></h2><button class="x" aria-label="Schließen">✕</button></form>
+  <p id="sAddr"></p>
+  <div class="two"><div><b id="sPoints"></b><br>Ladepunkte</div><div><b id="sKw"></b><br>Leistung</div></div>
+  <p id="sInfo"></p>
+  <button id="sGo" class="big"></button>
+  <a class="big plain" href="https://apps.apple.com/de/app/id1632031984" target="_blank" rel="noopener">EWE Go öffnen</a>
+</dialog>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
