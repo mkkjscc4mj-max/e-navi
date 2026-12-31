@@ -1,5 +1,5 @@
 import * as maplibregl from './vendor/maplibre-gl.mjs';
-import { RouteLine, advise, bearing, corridor, decodeShape, distance, fmtKm, fmtTime, isEWE, kmPerPercent, nearby, plan, sayKm } from './core.js';
+import { RouteLine, advise, bearing, corridor, decodeShape, distance, fmtKm, fmtTime, isEWE, kmPerPercent, nearby, parseSpeech, plan, sayKm } from './core.js?v=3';
 
 const VALHALLA = 'https://valhalla1.openstreetmap.de';
 const PHOTON = 'https://photon.komoot.io/api/';
@@ -292,7 +292,7 @@ function moved(pos) {
   else if (old && d > 0.008) S.heading = bearing(old, now);
   S.here = now;
   meMarker.setLngLat([now.lon, now.lat]).setRotation(S.heading).addTo(map);
-  if (!old) { note(''); camera(); }
+  if (!old) { note(''); camera(); runQueued(); }
   if (S.phase !== 'driving') return;
 
   if (d < 5 && S.speed > 1 && c.accuracy < 50) { cfg.soc = Math.max(0, cfg.soc - d / per()); save(); }
@@ -463,6 +463,70 @@ $('fSearch').onsubmit = async (e) => {
   } finally { $('findAddress').disabled = false; }
 };
 
+// ---------- Spracheingabe ----------
+const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+let rec = null, recTimer;
+const TIP = 'Tippe ins Feld und dann auf das Mikrofon der iPhone-Tastatur.';
+function stopListening() {
+  clearTimeout(recTimer);
+  const r = rec;
+  rec = null;
+  try { r?.abort(); } catch { /* schon beendet */ }
+}
+function listen() {
+  stopListening();
+  if (!Recognition) { $('heard').textContent = TIP; return $('spoken').focus(); }
+  const r = rec = new Recognition();
+  r.lang = 'de-DE';
+  r.interimResults = true;
+  // Safari meldet Fehler nicht immer, deshalb zusätzlich eine eigene Frist
+  const fallback = () => { if (rec !== r) return; stopListening(); $('heard').textContent = 'Das Zuhören klappt gerade nicht. ' + TIP; };
+  r.onresult = (e) => {
+    if (rec !== r) return;
+    clearTimeout(recTimer);
+    recTimer = setTimeout(fallback, 8000);
+    const last = e.results[e.results.length - 1];
+    $('spoken').value = last[0].transcript;
+    if (last.isFinal) { stopListening(); command(last[0].transcript); }
+  };
+  r.onerror = r.onend = fallback;
+  recTimer = setTimeout(fallback, 9000);
+  $('heard').textContent = 'Ich höre zu …';
+  try { r.start(); } catch { fallback(); }
+}
+$('mic').onclick = () => { speechSynthesis?.cancel(); $('spoken').value = ''; $('dVoice').showModal(); listen(); };
+$('dVoice').addEventListener('close', stopListening);
+$('fVoice').onsubmit = (e) => { e.preventDefault(); stopListening(); say(' '); command($('spoken').value); };
+$('spoken').onfocus = () => { if (rec) { stopListening(); $('heard').textContent = TIP; } };
+
+function command(text) {
+  const c = parseSpeech(text);
+  if (!c) { $('heard').textContent = 'Das habe ich nicht verstanden.'; return; }
+  $('dVoice').close();
+  if (c.type === 'stop') return stop();
+  if (c.type === 'near') {
+    if (c.kw != null) { cfg.kw = Math.min(c.kw, 400); save(); }
+    return findNearest(Math.min(c.km || range(), 100 * per()));
+  }
+  const key = norm(c.name), hit = places.find((p) => p.key === key);
+  if (hit) return setDestination(hit);
+  $('openSearch').onclick();
+  $('q').value = c.name;
+  $('q').oninput();
+  $('fSearch').requestSubmit();
+}
+
+/** Für Siri-Kurzbefehle: …/e-navi/?s=50 km 300 kW startet, sobald Standort und Säulen da sind. */
+let queued = new URLSearchParams(location.search).get('s');
+if (queued) history.replaceState(null, '', location.pathname);
+function runQueued() {
+  if (!queued || !S.here || !stations.length) return;
+  const text = queued;
+  queued = null;
+  command(text);
+  if (cfg.voice) addEventListener('pointerdown', () => say(' '), { once: true });
+}
+
 const kmNow = () => Number($('km').value.replace(/\D/g, '')) || 0;
 function setKm(v) {
   $('km').value = Math.max(5, Math.min(Math.round(100 * per()), v));
@@ -528,6 +592,7 @@ Promise.all(['data/stations.json', 'data/places.json'].map((u) => call(u))).then
   stations = a;
   places = b.map(([name, lat, lon]) => ({ name, lat, lon, key: norm(name) }));
   drawStations();
+  runQueued();
 }).catch(() => note('Die Säulenliste konnte nicht geladen werden. Bitte lade die Seite neu.', true));
 if ('geolocation' in navigator) {
   navigator.geolocation.watchPosition(moved, (e) => {

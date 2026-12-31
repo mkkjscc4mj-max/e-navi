@@ -58,3 +58,19 @@ test('mitgelieferte Säulen', () => {
   assert.equal(new Set(all.map((x) => x.id)).size, all.length);
   assert.ok(c.nearby(all, { lat: 53.14, lon: 8.21 }, 20, true).length > 0);
 });
+
+test('Sprache: Säulensuche', () => {
+  assert.deepEqual(c.parseSpeech('Ich habe noch 50 km Reichweite, such die nächste 300 kW Ladesäule.'), { type: 'near', km: 50, kw: 300 });
+  assert.deepEqual(c.parseSpeech('fünfzig Kilometer dreihundert Kilowatt'), { type: 'near', km: 50, kw: 300 });
+  assert.deepEqual(c.parseSpeech('Nächste 150er Säule'), { type: 'near', km: null, kw: 150 });
+  assert.deepEqual(c.parseSpeech('Nächste Ladesäule'), { type: 'near', km: null, kw: null });
+  assert.deepEqual(c.parseSpeech('80 Kilometer, Leistung egal'), { type: 'near', km: 80, kw: 0 });
+});
+
+test('Sprache: Ziele und Ende', () => {
+  for (const s of ['Hamburg', 'nach Hamburg', 'Navigiere mich nach Hamburg', 'Ich möchte nach Hamburg fahren', 'Bring mich bitte nach Hamburg.']) assert.deepEqual(c.parseSpeech(s), { type: 'goal', name: 'Hamburg' });
+  assert.deepEqual(c.parseSpeech('Fahr zur Bahnhofstraße 1 in Wardenburg'), { type: 'goal', name: 'Bahnhofstraße 1 in Wardenburg' });
+  assert.deepEqual(c.parseSpeech('Zeven'), { type: 'goal', name: 'Zeven' });
+  assert.deepEqual(c.parseSpeech('Navigation beenden'), { type: 'stop' });
+  assert.equal(c.parseSpeech('  '), null);
+});
