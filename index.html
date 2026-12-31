@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 <div id="map" aria-label="Karte"></div>
@@ -72,11 +72,11 @@
   <div class="two"><div><label for="kwh">Akku nutzbar (kWh)</label><input id="kwh" type="number" inputmode="decimal" min="15" max="130" step="1"></div><div><label for="use">Verbrauch (kWh/100 km)</label><input id="use" type="number" inputmode="decimal" min="10" max="40" step="0.5"></div></div>
   <label for="soc">Ladestand <output id="socOut"></output></label><input id="soc" type="range" min="0" max="100">
   <label for="reserve">Reserve <output id="reserveOut"></output></label><input id="reserve" type="range" min="5" max="40" step="5">
-  <label class="check"><input id="partners" type="checkbox"> Ladepartner anzeigen</label>
+  <label class="check"><input id="partners" type="checkbox"> Ladepartner und Ausland anzeigen</label>
   <label class="check"><input id="voice" type="checkbox"> Sprachansagen</label>
   <p id="full"></p>
   <details><summary>Daten und Datenschutz</summary>
-    <p>Säulen: Ladesäulenregister der Bundesnetzagentur, Stand 08.12.2026. Ob eine Säule frei ist und ob dein Tarif gilt, zeigt die EWE-Go-App.</p>
+    <p>Säulen in Deutschland: Ladesäulenregister der Bundesnetzagentur, Stand 08.12.2026. Im Ausland: © OpenStreetMap-Mitwirkende (ODbL) und Open Charge Map (CC BY 4.0), Stand Dezember 2026, ohne Tesla-Säulen mit unklarer Freigabe und nicht überall vollständig. Orte: GeoNames (CC BY 4.0). Ob eine Säule frei ist und ob dein Tarif gilt, zeigt die EWE-Go-App.</p>
     <p>Für die Route gehen dein Standort und dein Ziel an den Routendienst des FOSSGIS e. V., für die Adresssuche der Suchtext und dein ungefährer Standort an Photon (komoot), für die Karte der Ausschnitt an OpenFreeMap. Gesprochenes wertet der Sprachdienst deines Browsers aus, beim iPhone Apple. Einstellungen bleiben auf diesem Gerät.</p>
   </details>
 </dialog>
@@ -90,6 +90,6 @@
   <a class="big plain" href="https://apps.apple.com/de/app/id1632031984" target="_blank" rel="noopener">EWE Go öffnen</a>
 </dialog>
 
-<script type="module" src="app.js?v=3"></script>
+<script type="module" src="app.js?v=4"></script>
 </body>
 </html>

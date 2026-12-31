@@ -74,3 +74,34 @@ test('Sprache: Ziele und Ende', () => {
   assert.deepEqual(c.parseSpeech('Navigation beenden'), { type: 'stop' });
   assert.equal(c.parseSpeech('  '), null);
 });
+
+test('Korridor findet mit Raster dasselbe wie ohne', () => {
+  const pts = Array.from({ length: 400 }, (_, i) => ({ lat: 50 + i * 0.01, lon: 8 + Math.sin(i / 30) }));
+  pts.push({ lat: 56, lon: 11 }); // langes gerades Stück
+  const line = new c.RouteLine(pts), all = Array.from({ length: 3000 }, (_, i) => ({ id: i, lat: 49.9 + (i * 7919 % 3000) / 480, lon: 6.8 + (i * 104729 % 3000) / 700 }));
+  const want = all.filter((x) => line.project(x).offset <= 3).map((x) => x.id).sort((a, b) => a - b);
+  assert.ok(want.length > 20);
+  assert.deepEqual(c.corridor(all, line).map((x) => x.st.id).sort((a, b) => a - b), want);
+});
+
+test('sehr weite Ziele laufen über einen Zwischenpunkt', () => {
+  const ol = { lat: 53.14, lon: 8.21 };
+  assert.equal(c.hub(ol, { lat: 48.2, lon: 16.4 }), null);
+  const h = c.hub(ol, { lat: 37.98, lon: 23.73 });
+  assert.equal(h.lon, 20.35);
+  assert.equal(c.hub({ lat: 38.7, lon: -9.1 }, { lat: 60.2, lon: 24.9 }), undefined);
+});
+
+test('Auslandsdaten sind plausibel', () => {
+  for (const f of ['eu-osm', 'eu-ocm']) {
+    const l = c.unpack(JSON.parse(readFileSync(new URL(`./data/${f}.json`, import.meta.url))), 10000);
+    assert.ok(l.length > 10000);
+    for (const x of l) assert.ok(x.op && x.cc.length === 2 && x.kw >= 50 && x.kw <= 1000 && x.points > 0 && x.lat > 27 && x.lat < 72 && x.lon > -32 && x.lon < 32, JSON.stringify(x));
+  }
+});
+
+test('Griechisch und Kyrillisch werden lesbar', () => {
+  assert.equal(c.latin('Links auf Πλατεία Αγίου Δημητρίου abbiegen.'), 'Links auf Plateia Agiou Dimitriou abbiegen.');
+  assert.equal(c.latin('Rechts auf Краља Милана'), 'Rechts auf Kralja Milana');
+  assert.equal(c.latin('Straße in Köln'), 'Straße in Köln');
+});

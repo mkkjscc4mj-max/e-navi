@@ -70,9 +70,16 @@ export function corridor(stations, line, max = 3) {
   const la = line.points.map((p) => p.lat), lo = line.points.map((p) => p.lon), pad = max / 60;
   const lim = (v) => v.reduce(([a, b], x) => [Math.min(a, x), Math.max(b, x)], [Infinity, -Infinity]);
   const [s, n] = lim(la), [w, e] = lim(lo);
+  // Grobes Raster entlang der Strecke, damit bei Tausenden Säulen nur nahe genau geprüft werden
+  const cells = new Set(), size = 0.1, key = (y, x) => y * 10000 + x;
+  line.points.forEach((p, i) => {
+    const q = line.points[i + 1] ?? p, n = Math.ceil(Math.max(Math.abs(q.lat - p.lat), Math.abs(q.lon - p.lon)) / size) || 1;
+    for (let k = 0; k < n; k++) cells.add(key(Math.floor((p.lat + (q.lat - p.lat) * k / n) / size), Math.floor((p.lon + (q.lon - p.lon) * k / n) / size)));
+  });
+  const close = (st) => { const y = Math.floor(st.lat / size), x = Math.floor(st.lon / size); for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) if (cells.has(key(y + i, x + j))) return true; return false; };
   const out = [];
   for (const st of stations) {
-    if (st.lat < s - pad || st.lat > n + pad || st.lon < w - pad || st.lon > e + pad) continue;
+    if (st.lat < s - pad || st.lat > n + pad || st.lon < w - pad || st.lon > e + pad || !close(st)) continue;
     const p = line.project(st);
     if (p && p.offset <= max) out.push({ st, along: p.along, reach: p.along + p.offset * 1.4 });
   }
@@ -144,3 +151,24 @@ export function parseSpeech(text) {
   const name = t.replace(/^(?:bitte\s+)?(?:ich (?:möchte|will|muss)\s+|navigier\w*\s+|navigation\s+|route\s+|fahr\w*\s+|bring\w*\s+|führ\w*\s+)?(?:(?:mich|uns|wir)\s+)?(?:bitte\s+)?(?:(?:nach|zum|zur|zu|in die|in den)\s+)?/i, '').replace(/\s+(?:fahren|navigieren|bitte)$/i, '').trim();
   return name ? { type: 'goal', name } : null;
 }
+
+// Der Routendienst rechnet höchstens 1500 km Luftlinie am Stück. Weiter geht es über einen dieser Orte an der Autobahn.
+const HUBS = [[44.80, 20.35], [47.45, 18.98], [48.13, 16.45], [45.77, 15.87], [48.18, 11.72], [45.52, 9.28], [45.75, 4.92], [48.80, 2.48], [41.47, 2.17], [40.39, -3.66], [55.62, 12.45], [59.35, 17.95], [52.18, 20.88], [44.52, 11.27], [42.65, 23.42], [50.02, 14.55]].map(([lat, lon]) => ({ lat, lon }));
+export const LIMIT = 1400;
+/** null, wenn kein Zwischenpunkt nötig ist; undefined, wenn es auch damit zu weit ist. */
+export function hub(a, b) {
+  if (distance(a, b) <= LIMIT) return null;
+  const l = HUBS.map((h) => ({ h, x: distance(a, h), y: distance(h, b) })).filter((o) => o.x <= LIMIT && o.y <= LIMIT), best = Math.min(...l.map((o) => o.x + o.y));
+  return l.find((o) => o.x + o.y <= best * 1.04)?.h; // die Liste ist nach guter Autobahnanbindung sortiert
+}
+
+/** Entpackt die Auslandsdaten: rows = [Betreiber, lat, lon, Ladepunkte, kW, Ort, Land, Adresse]. */
+export const unpack = (d, first) => d.rows.map(([o, lat, lon, points, kw, c, cc, address], i) => ({ id: first + i, op: d.ops[o], lat, lon, points, kw, city: d.cities[c], cc, address }));
+
+const GREEK = Object.fromEntries('α a β v γ g δ d ε e ζ z η i θ th ι i κ k λ l μ m ν n ξ x ο o π p ρ r σ s ς s τ t υ y φ f χ ch ψ ps ω o'.split(' ').reduce((l, x, i, a) => i % 2 ? l : [...l, [x, a[i + 1]]], []));
+const CYRILLIC = Object.fromEntries('а a б b в v г g д d е e ж sch з z и i й j к k л l м m н n о o п p р r с s т t у u ф f х h ц z ч tsch ш sch щ scht ъ a ь j ю ju я ja ј j љ lj њ nj ћ tsch ђ dsch џ dsch ѓ gj ќ kj ѕ ds'.split(' ').reduce((l, x, i, a) => i % 2 ? l : [...l, [x, a[i + 1]]], []));
+/** Griechische und kyrillische Straßennamen in lateinischer Schrift, damit man sie lesen und die deutsche Stimme sie sprechen kann. */
+export const latin = (t) => !/[\u0370-\u03ff\u0400-\u04ff\u1f00-\u1fff]/.test(t ?? '') ? t : t.replace(/ο[υύ]/g, 'ou').replace(/Ο[υύΥ]/g, 'Ou').replace(/[\u0370-\u03ff\u0400-\u04ff\u1f00-\u1fff]/g, (ch) => {
+  const low = ch.toLowerCase(), b = GREEK[low] ?? CYRILLIC[low] ?? GREEK[low.normalize('NFD')[0]] ?? CYRILLIC[low.normalize('NFD')[0]] ?? ch;
+  return ch === low ? b : b[0].toUpperCase() + b.slice(1);
+});

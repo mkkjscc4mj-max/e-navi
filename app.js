@@ -1,5 +1,5 @@
 import * as maplibregl from './vendor/maplibre-gl.mjs';
-import { RouteLine, advise, bearing, corridor, decodeShape, distance, fmtKm, fmtTime, isEWE, kmPerPercent, nearby, parseSpeech, plan, sayKm } from './core.js?v=3';
+import { RouteLine, advise, bearing, corridor, decodeShape, distance, fmtKm, fmtTime, hub, isEWE, latin, kmPerPercent, nearby, parseSpeech, plan, sayKm, unpack } from './core.js?v=4';
 
 const VALHALLA = 'https://valhalla1.openstreetmap.de';
 const PHOTON = 'https://photon.komoot.io/api/';
@@ -41,7 +41,7 @@ const map = new maplibregl.Map({ container: 'map', style: styleUrl(), center: [9
 const empty = { type: 'FeatureCollection', features: [] };
 map.on('style.load', () => {
   // Kartenbeschriftung auf Deutsch
-  for (const l of map.getStyle().layers) if (l.type === 'symbol' && JSON.stringify(l.layout?.['text-field'] ?? '').includes('name')) map.setLayoutProperty(l.id, 'text-field', ['coalesce', ['get', 'name:de'], ['get', 'name']]);
+  for (const l of map.getStyle().layers) if (l.type === 'symbol' && JSON.stringify(l.layout?.['text-field'] ?? '').includes('name')) map.setLayoutProperty(l.id, 'text-field', ['coalesce', ['get', 'name:de'], ['get', 'name:latin'], ['get', 'name']]);
   map.addSource('route', { type: 'geojson', data: empty });
   map.addSource('stations', { type: 'geojson', data: empty });
   map.addLayer({ id: 'route-case', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#fff', 'line-width': 11 } });
@@ -156,7 +156,7 @@ async function call(url, body) {
 }
 
 /** Glättet die Großschreibung in den deutschen Ansagen von Valhalla. */
-const german = (t) => t?.replace(/\b(nach|Dann) (Links|Rechts|Weiter|Das|Dem|Den|Die|Auf|An|In)\b/g, (_, a, b) => `${a} ${b.toLowerCase()}`);
+const german = (t) => latin(t)?.replace(/\b(nach|Dann) (Links|Rechts|Weiter|Das|Dem|Den|Die|Auf|An|In)\b/g, (_, a, b) => `${a} ${b.toLowerCase()}`);
 
 /** Route über alle Punkte, ein Abschnitt je Zwischenziel. */
 async function route(points, ends) {
@@ -189,11 +189,20 @@ async function work(fn) {
   const job = ++S.job;
   S.busy = true;
   render();
-  try { return await fn(() => job === S.job); } catch (e) { if (job === S.job) note(e.message + ' Bitte versuch es noch einmal.'); } finally { if (job === S.job) { S.busy = false; render(); } }
+  try { return await fn(() => job === S.job); } catch (e) { if (job === S.job) note(e.message.includes('zu weit') ? e.message : e.message + ' Bitte versuch es noch einmal.'); } finally { if (job === S.job) { S.busy = false; render(); } }
+}
+
+/** Eine Strecke am Stück, bei sehr weiten Zielen aus zwei Teilen zusammengesetzt. */
+async function oneLeg(to, station = null) {
+  const via = hub(S.here, to);
+  if (via === undefined) throw new Error('Das Ziel ist zu weit weg. Wähle ein Zwischenziel.');
+  if (!via) return (await route([S.here, to], [station]))[0];
+  const [a] = await route([S.here, via], []), [b] = await route([via, to], [station]), line = new RouteLine(a.line.points.concat(b.line.points)), start = a.line.length;
+  return { line, time: a.time + b.time, station, steps: a.steps.slice(0, -1).concat(b.steps.map((s) => ({ ...s, km: s.km + start }))) };
 }
 
 async function directRoute(current) {
-  const [leg] = await route([S.here, S.dest], []);
+  const leg = await oneLeg(S.dest);
   if (!current()) return false;
   S.direct = leg;
   S.list = corridor(stations, leg.line);
@@ -217,7 +226,7 @@ function setDestination(d) {
 function drive(station, speech) {
   if (!S.here || (!station && !S.dest)) return note('Dein Standort ist noch nicht da.');
   return work(async (current) => {
-    const legs = await route([S.here, station, S.dest].filter(Boolean), station ? [station] : []);
+    const legs = [await oneLeg(station ?? S.dest, station)]; // nach dem Laden wird neu gerechnet
     if (!current()) return;
     S.chosen = station;
     S.legs = legs;
@@ -438,8 +447,12 @@ $('q').oninput = () => {
   const q = norm($('q').value.trim());
   $('searchNote').textContent = '';
   if (!q) return showHits([]);
-  const a = places.filter((p) => p.key.startsWith(q)), b = q.length > 2 ? places.filter((p) => p.key.indexOf(q) > 0) : [];
-  showHits(a.concat(b).slice(0, 7));
+  // Volltreffer zuerst, dann Orte in Deutschland, dann im Ausland
+  const rank = (p) => (p.key === q ? 0 : p.key.startsWith(q) ? 2 : q.length > 2 && p.key.includes(q) ? 4 : 9) + (p.cc ? 1 : 0);
+  const groups = [[], [], [], [], [], []];
+  for (const p of places) { const k = rank(p); if (k < 6 && groups[k].length < 8) groups[k].push(p); }
+  const [x, y, d, e, f, g] = groups;
+  showHits([...x, ...y, ...d.slice(0, e.length ? 5 : 8), ...e, ...f, ...g].slice(0, 9));
 };
 // Adressen nur auf Knopfdruck: Der freie Suchdienst ist für gelegentliche Anfragen gedacht.
 $('fSearch').onsubmit = async (e) => {
@@ -520,7 +533,7 @@ function command(text) {
 let queued = new URLSearchParams(location.search).get('s');
 if (queued) history.replaceState(null, '', location.pathname);
 function runQueued() {
-  if (!queued || !S.here || !stations.length) return;
+  if (!queued || !S.here || !places.some((p) => p.cc)) return;
   const text = queued;
   queued = null;
   command(text);
@@ -574,10 +587,10 @@ $('reserve').oninput = (e) => { $('reserveOut').textContent = pct(e.target.value
 
 function openStation(s) {
   $('sName').textContent = title(s);
-  $('sAddr').textContent = `${s.address}, ${s.city}`;
+  $('sAddr').textContent = [s.address, s.city, s.cc && land(s.cc)].filter(Boolean).join(', ');
   $('sPoints').textContent = s.points;
   $('sKw').textContent = `bis ${s.kw} kW`;
-  $('sInfo').textContent = isEWE(s) ? 'Ob gerade etwas frei ist, zeigt die EWE-Go-App.' : 'Ladepartner. Bitte prüfe in der EWE-Go-App, ob dein Tarif hier gilt und ob etwas frei ist.';
+  $('sInfo').textContent = s.cc ? 'Säule im Ausland. Bitte prüfe vorher in der EWE-Go-App oder beim Betreiber, ob dein Tarif hier gilt und ob etwas frei ist.' : isEWE(s) ? 'Ob gerade etwas frei ist, zeigt die EWE-Go-App.' : 'Ladepartner. Bitte prüfe in der EWE-Go-App, ob dein Tarif hier gilt und ob etwas frei ist.';
   $('sGo').textContent = S.phase === 'preview' ? 'Hier laden' : 'Hierhin fahren';
   $('sGo').onclick = () => {
     $('dStation').close();
@@ -588,11 +601,19 @@ function openStation(s) {
 
 // ---------- Start ----------
 render();
-Promise.all(['data/stations.json', 'data/places.json'].map((u) => call(u))).then(([a, b]) => {
+const names = new Intl.DisplayNames(['de'], { type: 'region' }), land = (cc) => cc === 'XK' ? 'Kosovo' : names.of(cc);
+const load = (...files) => Promise.all(files.map((f) => call(`data/${f}.json`)));
+load('stations', 'places').then(([a, b]) => {
   stations = a;
   places = b.map(([name, lat, lon]) => ({ name, lat, lon, key: norm(name) }));
   drawStations();
-  runQueued();
+  // Ausland im Hintergrund nachladen, damit die App sofort startet
+  return load('eu-osm', 'eu-ocm', 'eu-places').then(([osm, ocm, eu]) => {
+    stations = stations.concat(unpack(osm, 10000), unpack(ocm, 50000));
+    places = places.concat(eu.map(([name, lat, lon, cc]) => ({ name, lat, lon, cc, sub: land(cc), key: norm(name) })));
+    if (S.direct) S.list = corridor(stations, S.direct.line);
+    refresh();
+  }).catch(() => note('Die Säulen im Ausland konnten nicht geladen werden. In Deutschland geht alles wie gewohnt.')).then(runQueued);
 }).catch(() => note('Die Säulenliste konnte nicht geladen werden. Bitte lade die Seite neu.', true));
 if ('geolocation' in navigator) {
   navigator.geolocation.watchPosition(moved, (e) => {
