@@ -14,12 +14,14 @@ const CARS = [
   { name: 'VW ID.3 (58 kWh)', kwh: 58, use: 17 },
   { name: 'Eigenes Fahrzeug', kwh: 60, use: 18 },
 ];
-const cfg = { cars: CARS, car: 0, soc: 80, reserve: 15, partners: true, voice: true };
+const cfg = { cars: CARS, car: 0, soc: 80, reserve: 15, partners: true, voice: true, kw: 0 };
 try { Object.assign(cfg, JSON.parse(localStorage.getItem('enavi') || '{}')); } catch { /* Standardwerte */ }
 const save = () => { try { localStorage.setItem('enavi', JSON.stringify(cfg)); } catch { /* privater Modus */ } };
 const car = () => cfg.cars[cfg.car] ?? cfg.cars[0];
 const per = () => kmPerPercent(car());
 const range = () => cfg.soc * per();
+const fast = (s) => s.kw >= cfg.kw;
+const from = () => cfg.kw ? ` ab ${cfg.kw} kW` : '';
 const opt = () => ({ car: car(), reserve: cfg.reserve, partners: cfg.partners });
 
 // ---------- Zustand ----------
@@ -94,7 +96,7 @@ function drawStations() {
   if (S.phase === 'driving') show = [S.legs[0]?.station].filter(Boolean);
   else if (S.direct) show = S.list.map((x) => x.st);
   else if (map.getZoom() > 7.5) { const b = map.getBounds(); show = stations.filter((s) => b.contains([s.lon, s.lat])); }
-  show = show.filter((s) => cfg.partners || isEWE(s));
+  if (S.phase !== 'driving') show = show.filter((s) => (cfg.partners || isEWE(s)) && fast(s));
   if (next && !show.includes(next)) show.push(next);
   src.setData({ type: 'FeatureCollection', features: show.map((s) => ({ type: 'Feature', properties: { id: s.id, ewe: isEWE(s), next: s === (next ?? S.legs[0]?.station) }, geometry: { type: 'Point', coordinates: [s.lon, s.lat] } })) });
 }
@@ -175,9 +177,9 @@ const nextStop = () => S.chosen ?? (S.advice?.type === 'charge' ? S.advice.stop.
 
 function refresh() {
   if (S.direct && (S.phase === 'preview' || S.phase === 'charging')) {
-    const total = S.direct.line.length, first = S.chosen && (S.list.find((x) => x.st === S.chosen) ?? null);
-    S.advice = advise(S.list, total, 0, cfg.soc, opt());
-    S.plan = plan(S.list, total, cfg.soc, opt(), first);
+    const total = S.direct.line.length, first = S.chosen && (S.list.find((x) => x.st === S.chosen) ?? null), list = S.list.filter((x) => fast(x.st));
+    S.advice = advise(list, total, 0, cfg.soc, opt());
+    S.plan = plan(list, total, cfg.soc, opt(), first);
   }
   render();
   drawMap();
@@ -249,18 +251,27 @@ function findNearest(km) {
   save();
   let best = null;
   return work(async (current) => {
-    const near = nearby(stations, S.here, km, cfg.partners);
     const fail = (t) => { note(t, true); say(t); };
-    if (!near.length) return fail(cfg.partners ? 'Keine bekannte Säule in Reichweite.' : 'Keine EWE-Go-Säule in Reichweite. Schalte unter „Auto ändern“ die Ladepartner dazu.');
-    const m = await call(VALHALLA + '/sources_to_targets', { sources: [{ lat: S.here.lat, lon: S.here.lon }], targets: near.map(({ lat, lon }) => ({ lat, lon })), costing: 'auto', units: 'kilometers' });
+    const rank = async (list) => {
+      const near = nearby(list, S.here, km, cfg.partners);
+      if (!near.length) return [];
+      const m = await call(VALHALLA + '/sources_to_targets', { sources: [{ lat: S.here.lat, lon: S.here.lon }], targets: near.map(({ lat, lon }) => ({ lat, lon })), costing: 'auto', units: 'kilometers' });
+      return m.sources_to_targets[0].map((x) => ({ s: near[x.to_index], d: x.distance })).filter((x) => x.d != null).sort((a, b) => a.d - b.d);
+    };
+    const ranked = await rank(stations.filter(fast));
     if (!current()) return;
-    const ranked = m.sources_to_targets[0].map((x) => ({ s: near[x.to_index], d: x.distance })).filter((x) => x.d != null).sort((a, b) => a.d - b.d);
-    if (!ranked.length) return fail('Zu den Säulen in der Nähe wurde kein Weg gefunden.');
+    if (cfg.kw && !(ranked[0]?.d <= km)) {
+      // Lieber eine langsamere Säule nennen, als mit leerem Akku stehen zu bleiben
+      const slow = (await rank(stations))[0];
+      if (!current()) return;
+      if (slow?.d <= km) return fail(`Keine Säule${from()} in Reichweite. Die nächste langsamere ist ${title(slow.s)} mit ${slow.s.kw} kW in ${sayKm(slow.d)}. Tippe auf „Reichweite eingeben“ und wähle „Egal“, um dorthin zu fahren.`);
+    }
+    if (!ranked.length) return fail(cfg.partners ? 'Keine bekannte Säule in Reichweite.' : 'Keine EWE-Go-Säule in Reichweite. Schalte unter „Auto ändern“ die Ladepartner dazu.');
     if (ranked[0].d > km) return fail(`Es wird knapp: ${title(ranked[0].s)} ist ${fmtKm(ranked[0].d)} entfernt, dir fehlen ${fmtKm(ranked[0].d - km)}.`);
     best = ranked[0];
   }).then(() => {
     if (!best) return refresh();
-    const text = `Nächste Säule: ${title(best.s)}, in ${sayKm(best.d)}. Dort bleiben dir etwa ${Math.max(0, Math.round(km - best.d))} Kilometer.`;
+    const text = `Nächste Säule${from()}: ${title(best.s)}, in ${sayKm(best.d)}. Dort bleiben dir etwa ${Math.max(0, Math.round(km - best.d))} Kilometer.`;
     note('');
     return drive(best.s, text);
   });
@@ -381,7 +392,7 @@ function render() {
     $('stepKm').textContent = fmtKm(s ? s.km - S.progress : left());
     $('stepText').textContent = s?.text ?? 'Bis zum Ziel';
     const a = arrival();
-    box(`${fmtKm(left())} bis ${l.station ? title(l.station) : S.dest.name}`, a >= 0 ? `Ankunft mit etwa ${pct(a)}, das sind noch ${fmtKm(a * per())}.` : 'Die Reichweite genügt dafür nicht.', a < (l.station ? 5 : cfg.reserve));
+    box(`${fmtKm(left())} bis ${l.station ? title(l.station) : S.dest.name}`, a >= 0 ? `${l.station ? `Bis ${l.station.kw} kW. ` : ''}Ankunft mit etwa ${pct(a)}, das sind noch ${fmtKm(a * per())}.` : 'Die Reichweite genügt dafür nicht.', a < (l.station ? 5 : cfg.reserve));
     $('go').textContent = 'Navigation beenden';
   } else if (preview) {
     const p = S.plan, a = S.advice, trip = `${fmtKm(S.direct.line.length)}, ${fmtTime(S.direct.time)} Fahrt.`;
@@ -389,7 +400,7 @@ function render() {
     if (S.chosen) box(`Dein Stopp: ${title(S.chosen)}`, `${trip} ${rest}`);
     else if (a.type === 'none') box('Du kommst ohne Laden ans Ziel', `${trip} Am Ziel noch ${pct(a.arrival)}.`);
     else if (a.type === 'charge') box(`Laden in ${fmtKm(a.stop.reach)}: ${title(a.stop.st)}`, a.ok ? `Ankunft dort mit ${pct(a.arrival)}. ${trip} ${rest}` : `Ankunft mit nur ${pct(a.arrival)}, unter deiner Reserve. ${trip}`, !a.ok);
-    else box('Keine Säule in Reichweite', a.near ? `Die nächste an der Strecke ist ${title(a.near.st)}. Dir fehlen ${fmtKm(a.missing)}.` : 'An der Strecke ist keine passende Säule bekannt.', true);
+    else box(`Keine Säule${from()} in Reichweite`, a.near ? `Die nächste an der Strecke ist ${title(a.near.st)}. Dir fehlen ${fmtKm(a.missing)}.` : 'An der Strecke ist keine passende Säule bekannt.', true);
     $('go').textContent = nextStop() ? 'Losfahren mit Ladestopp' : 'Losfahren';
   } else if (charging) {
     box('Du bist an der Ladesäule', 'Stell nach dem Laden ein, wie voll der Akku ist.');
@@ -458,7 +469,9 @@ function setKm(v) {
   for (const b of $('quick').children) b.classList.toggle('plain', Number(b.value) !== kmNow());
 }
 $('quick').replaceChildren(...[30, 50, 80, 120].map((k) => { const b = document.createElement('button'); b.className = 'big plain'; b.value = k; b.textContent = k + ' km'; b.onclick = () => setKm(k); return b; }));
-$('openRange').onclick = () => { setKm(Math.round(range())); $('dRange').showModal(); };
+const showKw = () => { for (const b of $('kws').children) { const on = Number(b.value) === cfg.kw; b.classList.toggle('plain', !on); b.setAttribute('aria-pressed', on); } };
+$('kws').replaceChildren(...[0, 150, 200, 300].map((k) => { const b = document.createElement('button'); b.className = 'big'; b.value = k; b.textContent = k ? `${k} kW` : 'Egal'; b.onclick = () => { cfg.kw = k; save(); showKw(); refresh(); }; return b; }));
+$('openRange').onclick = () => { showKw(); setKm(Math.round(range())); $('dRange').showModal(); };
 $('less').onclick = () => setKm(kmNow() - 10);
 $('plus').onclick = () => setKm(kmNow() + 10);
 $('findNear').onclick = () => { const k = kmNow(); if (!k) return; $('dRange').close(); say(' '); findNearest(Math.min(k, 100 * per())); };
