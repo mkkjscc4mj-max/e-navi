@@ -141,12 +141,14 @@ export const fmtTime = (s) => { const m = Math.round(s / 60); return m < 60 ? m 
 
 const WORDS = { zehn: 10, zwanzig: 20, dreißig: 30, vierzig: 40, fünfzig: 50, sechzig: 60, siebzig: 70, achtzig: 80, neunzig: 90, hundert: 100, einhundert: 100, zweihundert: 200, dreihundert: 300 };
 
-/** Versteht gesprochene Sätze: { type: 'near', km, kw } | { type: 'goal', name } | { type: 'stop' } | null. km und kw sind null, wenn nicht genannt. */
+/** Versteht gesprochene Sätze: { type: 'near', km, kw } | { type: 'rest', wc } | { type: 'goal', name } | { type: 'stop' } | null. km und kw sind null, wenn nicht genannt. */
 export function parseSpeech(text) {
   const t = text.trim().replace(/[.!?]+$/, '');
   const low = t.toLowerCase().replace(/[a-zäöüß]+/g, (w) => WORDS[w] ?? w);
   if (/^(stopp?|beenden|abbrechen)$|navigation (beenden|stopp?en|abbrechen)/.test(low)) return { type: 'stop' };
   const km = low.match(/(\d+)(?:[.,]\d+)?\s*(?:km|kilometer)/), kw = low.match(/(\d+)\s*(?:kw|kilowatt)/) ?? low.match(/([1-4]\d0)er/);
+  if (!km && !kw && /\b(wc|klo|toiletten?)\b/.test(low)) return { type: 'rest', wc: true };
+  if (!km && !kw && /\b(rastplatz|raststätte|rasthof|rast|pause|parkplatz)\b/.test(low)) return { type: 'rest', wc: false };
   if (km || kw || /säule|ladestation|reichweite|aufladen|\bladen\b/.test(low)) return { type: 'near', km: km ? Number(km[1]) : null, kw: kw ? Number(kw[1]) : /egal/.test(low) ? 0 : null };
   const name = t.replace(/^(?:bitte\s+)?(?:ich (?:möchte|will|muss)\s+|navigier\w*\s+|navigation\s+|route\s+|fahr\w*\s+|bring\w*\s+|führ\w*\s+)?(?:(?:mich|uns|wir)\s+)?(?:bitte\s+)?(?:(?:nach|zum|zur|zu|in die|in den)\s+)?/i, '').replace(/\s+(?:fahren|navigieren|bitte)$/i, '').trim();
   return name ? { type: 'goal', name } : null;

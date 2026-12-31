@@ -105,3 +105,17 @@ test('Griechisch und Kyrillisch werden lesbar', () => {
   assert.equal(c.latin('Rechts auf Краља Милана'), 'Rechts auf Kralja Milana');
   assert.equal(c.latin('Straße in Köln'), 'Straße in Köln');
 });
+
+test('Sprache: Rast und WC', () => {
+  assert.deepEqual(c.parseSpeech('Nächster Rastplatz'), { type: 'rest', wc: false });
+  assert.deepEqual(c.parseSpeech('Wo ist die nächste Toilette?'), { type: 'rest', wc: true });
+  assert.deepEqual(c.parseSpeech('Nach Rastatt'), { type: 'goal', name: 'Rastatt' });
+  assert.equal(c.parseSpeech('50 km, Säule mit WC').type, 'near');
+});
+
+test('Rast- und WC-Daten sind plausibel', () => {
+  const read = (f) => JSON.parse(readFileSync(new URL(`./data/${f}.json`, import.meta.url)));
+  const rast = read('rast').rows, tiles = read('wc/index');
+  assert.ok(rast.length > 20000 && rast.every((x) => x.length === 6 && x[0] > 27 && x[0] < 72));
+  for (const k of tiles) { const [a, b] = k.split('_').map(Number); for (const x of read('wc/' + k)) assert.ok(x[0] >= a - 1e-4 && x[0] <= a + 2.0001 && x[1] >= b - 1e-4 && x[1] <= b + 2.0001, k); }
+});

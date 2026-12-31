@@ -1,11 +1,11 @@
 import * as maplibregl from './vendor/maplibre-gl.mjs';
-import { RouteLine, advise, bearing, corridor, decodeShape, distance, fmtKm, fmtTime, hub, isEWE, latin, kmPerPercent, nearby, parseSpeech, plan, sayKm, unpack } from './core.js?v=4';
+import { RouteLine, advise, bearing, corridor, decodeShape, distance, fmtKm, fmtTime, hub, isEWE, latin, kmPerPercent, nearby, parseSpeech, plan, sayKm, unpack } from './core.js?v=5';
 
 const VALHALLA = 'https://valhalla1.openstreetmap.de';
 const PHOTON = 'https://photon.komoot.io/api/';
 const $ = (id) => document.getElementById(id);
 const pct = (v) => Math.round(v) + '\u00a0%';
-const title = (s) => `${s.op} ${s.city}`;
+const title = (s) => s.rest ? s.name : `${s.op} ${s.city}`;
 
 // ---------- Einstellungen ----------
 const CARS = [
@@ -14,7 +14,7 @@ const CARS = [
   { name: 'VW ID.3 (58 kWh)', kwh: 58, use: 17 },
   { name: 'Eigenes Fahrzeug', kwh: 60, use: 18 },
 ];
-const cfg = { cars: CARS, car: 0, soc: 80, reserve: 15, partners: true, voice: true, kw: 0 };
+const cfg = { cars: CARS, car: 0, soc: 80, reserve: 15, partners: true, voice: true, kw: 0, pois: true };
 try { Object.assign(cfg, JSON.parse(localStorage.getItem('enavi') || '{}')); } catch { /* Standardwerte */ }
 const save = () => { try { localStorage.setItem('enavi', JSON.stringify(cfg)); } catch { /* privater Modus */ } };
 const car = () => cfg.cars[cfg.car] ?? cfg.cars[0];
@@ -51,17 +51,23 @@ map.on('style.load', () => {
     'circle-color': ['case', ['get', 'ewe'], '#0a49c2', '#ffffff'],
     'circle-stroke-color': ['case', ['get', 'next'], '#f28a1c', ['get', 'ewe'], '#ffffff', '#0d1b2a'],
     'circle-stroke-width': ['case', ['get', 'next'], 5, 1.5] } });
+  map.addSource('pois', { type: 'geojson', data: empty });
+  map.addLayer({ id: 'pois', type: 'circle', source: 'pois', paint: { 'circle-radius': 11, 'circle-color': ['case', ['get', 'wc'], '#1f7a4d', '#5b6770'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5 } }, 'stations');
+  map.addLayer({ id: 'pois-text', type: 'symbol', source: 'pois', layout: { 'text-field': ['get', 'text'], 'text-font': ['Noto Sans Bold'], 'text-size': 11, 'text-allow-overlap': true }, paint: { 'text-color': '#fff' } }, 'stations');
   drawMap();
+  drawPois();
 });
 dark.addEventListener('change', () => map.setStyle(styleUrl()));
 map.on('click', (e) => {
   if (!map.getLayer('stations')) return;
   const r = 18, f = map.queryRenderedFeatures([[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]], { layers: ['stations'] });
   const near = f.map((x) => stations.find((s) => s.id === x.properties.id)).filter(Boolean).sort((a, b) => distance(a, { lat: e.lngLat.lat, lon: e.lngLat.lng }) - distance(b, { lat: e.lngLat.lat, lon: e.lngLat.lng }))[0];
-  if (near) openStation(near);
+  if (near) return openStation(near);
+  const poi = map.queryRenderedFeatures([[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]], { layers: ['pois'] })[0];
+  if (poi) openStation(shown.find((s) => s.id === poi.properties.id));
 });
 map.on('dragstart', () => { S.follow = false; });
-map.on('moveend', () => { if (!S.direct && S.phase === 'idle') drawStations(); });
+map.on('moveend', () => { if (!S.direct && S.phase === 'idle') drawStations(); drawPois(); });
 
 const me = document.createElement('div');
 me.className = 'me';
@@ -156,7 +162,7 @@ async function call(url, body) {
 }
 
 /** Glättet die Großschreibung in den deutschen Ansagen von Valhalla. */
-const german = (t) => latin(t)?.replace(/\b(nach|Dann) (Links|Rechts|Weiter|Das|Dem|Den|Die|Auf|An|In)\b/g, (_, a, b) => `${a} ${b.toLowerCase()}`);
+const german = (t) => latin(t)?.replace(/\b(nach|Dann) (Links|Rechts|Leicht|Weiter|Das|Dem|Den|Die|Auf|An|In)\b/g, (_, a, b) => `${a} ${b.toLowerCase()}`);
 
 /** Route über alle Punkte, ein Abschnitt je Zwischenziel. */
 async function route(points, ends) {
@@ -176,7 +182,7 @@ async function route(points, ends) {
 const nextStop = () => S.chosen ?? (S.advice?.type === 'charge' ? S.advice.stop.st : null);
 
 function refresh() {
-  if (S.direct && (S.phase === 'preview' || S.phase === 'charging')) {
+  if (S.direct && (S.phase === 'preview' || S.phase === 'charging' || S.phase === 'pause')) {
     const total = S.direct.line.length, first = S.chosen && (S.list.find((x) => x.st === S.chosen) ?? null), list = S.list.filter((x) => fast(x.st));
     S.advice = advise(list, total, 0, cfg.soc, opt());
     S.plan = plan(list, total, cfg.soc, opt(), first);
@@ -232,6 +238,7 @@ function drive(station, speech) {
     S.legs = legs;
     S.progress = 0;
     S.phase = 'driving';
+    if (!station?.rest) S.after = null;
     S.follow = true;
     off = 0;
     spoken = new Set();
@@ -245,7 +252,7 @@ function drive(station, speech) {
 
 function stop() {
   S.job++;
-  Object.assign(S, { phase: 'idle', busy: false, dest: null, direct: null, list: [], advice: null, plan: null, chosen: null, legs: [], progress: 0, follow: true });
+  Object.assign(S, { phase: 'idle', busy: false, dest: null, direct: null, list: [], advice: null, plan: null, chosen: null, after: null, legs: [], progress: 0, follow: true });
   destMarker.remove();
   keepAwake(false);
   refresh();
@@ -331,8 +338,8 @@ function announce(l) {
     else if (d <= 0.5) { if (once(s.km + 'bald')) say(`In ${sayKm(d)}: ${s.soon}`); }
     else if (d <= 2 && S.speed > 22 && once(s.km + 'früh')) say(`In ${sayKm(d)}: ${s.soon}`);
   }
-  if (l.station && left() <= 10 && once('laden')) say(`In ${sayKm(left())} laden: ${title(l.station)}.`);
-  if (!warned && arrival() < (l.station ? 5 : cfg.reserve)) {
+  if (l.station && left() <= (l.station.rest ? 2 : 10) && once('laden')) say(`In ${sayKm(left())} ${l.station.rest ? 'Pause' : 'laden'}: ${title(l.station)}.`);
+  if (!warned && arrival() < (l.station && !l.station.rest ? 5 : cfg.reserve)) {
     warned = true;
     const t = 'Die Reichweite wird knapp. Tippe auf „Reichweite eingeben“, um die nächste Säule zu suchen.';
     note(t, true);
@@ -346,9 +353,10 @@ function arrived(l) {
     say('Du hast dein Ziel erreicht.');
     return note('Du hast dein Ziel erreicht.');
   }
-  say(`Du bist an der Ladesäule ${title(l.station)}.`);
+  say(l.station.rest ? `Du bist da: ${title(l.station)}. Gute Pause.` : `Du bist an der Ladesäule ${title(l.station)}.`);
   note('');
-  S.phase = 'charging';
+  S.phase = l.station.rest ? 'pause' : 'charging';
+  S.pause = title(l.station);
   S.chosen = null;
   S.advice = null;
   S.legs = [];
@@ -358,14 +366,13 @@ function arrived(l) {
 }
 
 function continueTrip() {
-  cfg.soc = Number($('charged').value);
+  if (S.phase === 'charging') { cfg.soc = Number($('charged').value); save(); }
   warned = false;
-  save();
   if (!S.dest) return stop();
   return work(directRoute).then((ok) => {
     if (!ok) return;
     refresh();
-    return drive(nextStop(), 'Weiter geht es.');
+    return drive(S.after ?? nextStop(), 'Weiter geht es.');
   });
 }
 
@@ -382,7 +389,7 @@ function box(head, text, warn) {
 }
 
 function render() {
-  const driving = S.phase === 'driving', preview = S.phase === 'preview', charging = S.phase === 'charging';
+  const driving = S.phase === 'driving', preview = S.phase === 'preview', charging = S.phase === 'charging', pause = S.phase === 'pause';
   $('busy').hidden = !S.busy;
   $('destName').textContent = S.dest?.name ?? 'Wohin möchtest du?';
   $('openSearch').hidden = driving;
@@ -401,7 +408,7 @@ function render() {
     $('stepKm').textContent = fmtKm(s ? s.km - S.progress : left());
     $('stepText').textContent = s?.text ?? 'Bis zum Ziel';
     const a = arrival();
-    box(`${fmtKm(left())} bis ${l.station ? title(l.station) : S.dest.name}`, a >= 0 ? `${l.station ? `Bis ${l.station.kw} kW. ` : ''}Ankunft mit etwa ${pct(a)}, das sind noch ${fmtKm(a * per())}.` : 'Die Reichweite genügt dafür nicht.', a < (l.station ? 5 : cfg.reserve));
+    box(`${fmtKm(left())} bis ${l.station ? title(l.station) : S.dest.name}`, a >= 0 ? `${l.station?.kw ? `Bis ${l.station.kw} kW. ` : ''}Ankunft mit etwa ${pct(a)}, das sind noch ${fmtKm(a * per())}.` : 'Die Reichweite genügt dafür nicht.', a < (l.station && !l.station.rest ? 5 : cfg.reserve));
     $('go').textContent = 'Navigation beenden';
   } else if (preview) {
     const p = S.plan, a = S.advice, trip = `${fmtKm(S.direct.line.length)}, ${fmtTime(S.direct.time)} Fahrt.`;
@@ -414,6 +421,9 @@ function render() {
   } else if (charging) {
     box('Du bist an der Ladesäule', 'Stell nach dem Laden ein, wie voll der Akku ist.');
     $('go').textContent = S.dest ? 'Weiterfahren' : 'Fertig';
+  } else if (pause) {
+    box(`Pause: ${S.pause}`, S.dest ? `Danach geht es weiter nach ${S.dest.name}.` : 'Gute Erholung!');
+    $('go').textContent = S.dest ? 'Weiterfahren' : 'Fertig';
   } else box('');
   measure();
 }
@@ -421,7 +431,7 @@ function render() {
 // ---------- Bedienung ----------
 $('go').onclick = () => {
   if (S.phase === 'driving') return stop();
-  if (S.phase === 'charging') return continueTrip();
+  if (S.phase === 'charging' || S.phase === 'pause') return continueTrip();
   warned = false;
   const s = nextStop();
   drive(s, s ? `Los geht es. Erster Ladestopp: ${title(s)}.` : 'Los geht es.');
@@ -476,6 +486,96 @@ $('fSearch').onsubmit = async (e) => {
   } finally { $('findAddress').disabled = false; }
 };
 
+// ---------- Rastplätze und WCs ----------
+let rests = [], shown = [], wcIndex = null;
+const wcTiles = new Map();
+const FEE = ['kostenlos', 'kostet etwas', null];
+/** Lädt die WCs im Umkreis von `pad` Grad; die Dateien sind Kacheln von 2 mal 2 Grad. */
+async function toilets(p, pad) {
+  wcIndex ??= new Set(await call('data/wc/index.json'));
+  const out = [], f = (v) => Math.floor(v / 2) * 2;
+  for (let a = f(p.lat - pad); a <= f(p.lat + pad); a += 2) for (let o = f(p.lon - pad); o <= f(p.lon + pad); o += 2) {
+    const k = `${a}_${o}`;
+    if (!wcIndex.has(k)) continue;
+    if (!wcTiles.has(k)) wcTiles.set(k, call(`data/wc/${k}.json`).then((l) => l.map(([lat, lon, fee, wheel], i) => ({ id: `w${k}_${i}`, rest: true, toilet: true, wc: true, name: 'Öffentliches WC', lat, lon, fee: FEE[fee], wheel: !!wheel }))).catch((e) => { wcTiles.delete(k); throw e; }));
+    out.push(...await wcTiles.get(k));
+  }
+  return out;
+}
+const chargeAt = (s) => stations.reduce((m, x) => Math.abs(x.lat - s.lat) < 0.005 && (cfg.partners || isEWE(x)) && distance(x, s) < 0.4 ? Math.max(m, x.kw) : m, 0);
+const facts = (s) => (s.toilet ? [s.fee, s.wheel && 'barrierefrei'] : [s.big ? 'Raststätte' : 'Rastplatz', s.wc ? 'mit WC' : 'WC nicht bekannt', chargeAt(s) && `Laden bis ${chargeAt(s)} kW`]).filter(Boolean).join(' · ') || 'Öffentlich';
+
+/** mode: 'wc' (nächste Toilette, auch auf Rastplätzen), 'rastwc' oder 'rast'. Sortiert nach echten Fahrkilometern. */
+async function findRests(mode) {
+  const line = S.phase === 'driving' ? S.legs[0]?.line : S.phase === 'preview' ? S.direct?.line : null, start = S.phase === 'driving' ? S.progress : 0;
+  const ok = rests.filter((s) => mode === 'rast' || s.wc);
+  const close = (l, max, n) => l.map((s) => ({ s, d: distance(S.here, s) })).filter((x) => x.d <= max).sort((a, b) => a.d - b.d).slice(0, n);
+  let list;
+  if (line) list = corridor(ok, { points: line.slice(start, start + 200), project: (c) => line.project(c, start, start + 200) }, 0.8).filter((x) => x.along > start + 0.3).slice(0, 14).map((x) => ({ s: x.st, d: x.along - start, on: true }));
+  else list = close(ok, 80, 12);
+  if (mode === 'wc') list = close(await toilets(S.here, 0.2), 15, 10).concat(list.slice(0, 6));
+  if (!list.length) return [];
+  const source = { lat: S.here.lat, lon: S.here.lon, ...(S.speed > 3 ? { heading: Math.round(S.heading), heading_tolerance: 60 } : {}) };
+  const m = await call(VALHALLA + '/sources_to_targets', { sources: [source], targets: list.map(({ s }) => ({ lat: s.lat, lon: s.lon })), costing: 'auto', units: 'kilometers' });
+  // Rastplätze der Gegenrichtung fallen weg, weil der Weg dorthin deutlich länger ist als die Strecke
+  return m.sources_to_targets[0].map((x) => ({ ...list[x.to_index], km: x.distance })).filter((x) => x.km != null && (!x.on || x.km <= x.d + 2)).sort((a, b) => a.km - b.km);
+}
+
+function driveRest(s, speech = `Los geht es: ${title(s)}.`) {
+  const l = S.phase === 'driving' ? S.legs[0]?.station : S.phase === 'preview' ? S.chosen : null;
+  if (l && !l.rest) S.after = l;
+  return drive(s, speech);
+}
+
+async function nextRest(wc) {
+  if (!S.here) return note('Dein Standort ist noch nicht da.');
+  let best;
+  await work(async (current) => { const l = await findRests(wc ? 'wc' : 'rastwc'); if (current()) best = l[0] ?? null; });
+  if (best === undefined) return;
+  if (!best) { const t = wc ? 'Ich kenne hier in der Nähe kein öffentliches WC.' : 'Ich kenne hier in der Nähe keinen Rastplatz mit WC.'; note(t); return say(t); }
+  return driveRest(best.s, `${title(best.s)} in ${sayKm(best.km)}.`);
+}
+
+let restMode = 'rastwc', restJob = 0;
+async function showRests(mode) {
+  restMode = mode;
+  const job = ++restJob;
+  for (const b of $('restModes').children) { b.classList.toggle('plain', b.value !== mode); b.setAttribute('aria-pressed', b.value === mode); }
+  $('restHits').replaceChildren();
+  $('restNote').textContent = S.here ? 'Sucht …' : 'Dein Standort ist noch nicht da.';
+  if (!S.here) return;
+  try {
+    const list = await findRests(mode);
+    if (job !== restJob) return;
+    $('restNote').textContent = !list.length ? 'Hier ist nichts bekannt.' : list.some((x) => x.on) ? 'Auf deiner Strecke, in deiner Fahrtrichtung' : 'In deiner Nähe';
+    $('restHits').replaceChildren(...list.map(({ s, km }) => {
+      const li = document.createElement('li'), b = document.createElement('button'), small = document.createElement('small');
+      b.textContent = `${fmtKm(km)}: ${title(s)}`;
+      small.textContent = facts(s);
+      b.append(small);
+      b.onclick = () => { $('dRest').close(); driveRest(s); };
+      li.append(b);
+      return li;
+    }));
+  } catch (e) { if (job === restJob) $('restNote').textContent = e.message + ' Bitte versuch es noch einmal.'; }
+}
+$('restModes').replaceChildren(...[['rastwc', 'Rast mit WC'], ['rast', 'Alle Rastplätze'], ['wc', 'Nur WC']].map(([v, t]) => { const b = document.createElement('button'); b.className = 'big'; b.value = v; b.textContent = t; b.onclick = () => showRests(v); return b; }));
+$('rest').onclick = () => { $('dRest').showModal(); showRests(restMode); };
+
+let poiJob = 0;
+async function drawPois() {
+  const src = map.getSource('pois'), z = map.getZoom(), job = ++poiJob;
+  if (!src) return;
+  shown = [];
+  if (cfg.pois && z >= 9.5) {
+    const b = map.getBounds(), inside = (s) => b.contains([s.lon, s.lat]);
+    shown = rests.filter(inside);
+    if (z >= 13) shown = shown.concat((await toilets({ lat: map.getCenter().lat, lon: map.getCenter().lng }, 0.05).catch(() => [])).filter(inside));
+    if (job !== poiJob || !map.getSource('pois')) return;
+  }
+  map.getSource('pois').setData({ type: 'FeatureCollection', features: shown.map((s) => ({ type: 'Feature', properties: { id: s.id, wc: s.wc, text: s.toilet ? 'WC' : 'P' }, geometry: { type: 'Point', coordinates: [s.lon, s.lat] } })) });
+}
+
 // ---------- Spracheingabe ----------
 const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
 let rec = null, recTimer;
@@ -517,6 +617,7 @@ function command(text) {
   if (!c) { $('heard').textContent = 'Das habe ich nicht verstanden.'; return; }
   $('dVoice').close();
   if (c.type === 'stop') return stop();
+  if (c.type === 'rest') return nextRest(c.wc);
   if (c.type === 'near') {
     if (c.kw != null) { cfg.kw = Math.min(c.kw, 400); save(); }
     return findNearest(Math.min(c.km || range(), 100 * per()));
@@ -564,6 +665,7 @@ function fillCar() {
   $('reserveOut').textContent = pct(cfg.reserve);
   $('partners').checked = cfg.partners;
   $('voice').checked = cfg.voice;
+  $('pois').checked = cfg.pois;
   $('full').textContent = `Voll geladen etwa ${fmtKm(100 * per())}. Im Winter und auf der Autobahn ist der Verbrauch höher, dann bitte hier anpassen.`;
 }
 $('openCar').onclick = () => { fillCar(); $('dCar').showModal(); };
@@ -578,6 +680,8 @@ $('dCar').addEventListener('change', () => {
   cfg.reserve = Number($('reserve').value);
   cfg.partners = $('partners').checked;
   cfg.voice = $('voice').checked;
+  cfg.pois = $('pois').checked;
+  drawPois();
   save();
   fillCar();
   refresh();
@@ -587,6 +691,14 @@ $('reserve').oninput = (e) => { $('reserveOut').textContent = pct(e.target.value
 
 function openStation(s) {
   $('sName').textContent = title(s);
+  $('sFacts').hidden = $('sEwe').hidden = !!s.rest;
+  if (s.rest) {
+    $('sAddr').textContent = facts(s);
+    $('sInfo').textContent = 'Ob gerade offen ist, weiß die App nicht.';
+    $('sGo').textContent = 'Hierhin fahren';
+    $('sGo').onclick = () => { $('dStation').close(); driveRest(s); };
+    return $('dStation').showModal();
+  }
   $('sAddr').textContent = [s.address, s.city, s.cc && land(s.cc)].filter(Boolean).join(', ');
   $('sPoints').textContent = s.points;
   $('sKw').textContent = `bis ${s.kw} kW`;
@@ -608,6 +720,10 @@ load('stations', 'places').then(([a, b]) => {
   places = b.map(([name, lat, lon]) => ({ name, lat, lon, key: norm(name) }));
   drawStations();
   // Ausland im Hintergrund nachladen, damit die App sofort startet
+  load('rast').then(([d]) => {
+    rests = d.rows.map(([lat, lon, big, wc, name, cc], i) => ({ id: 'r' + i, rest: true, lat, lon, big: !!big, wc: !!wc, name: name || (big ? 'Raststätte' : 'Rastplatz'), cc }));
+    drawPois();
+  }).catch(() => { /* ohne Rastplätze geht der Rest trotzdem */ });
   return load('eu-osm', 'eu-ocm', 'eu-places').then(([osm, ocm, eu]) => {
     stations = stations.concat(unpack(osm, 10000), unpack(ocm, 50000));
     places = places.concat(eu.map(([name, lat, lon, cc]) => ({ name, lat, lon, cc, sub: land(cc), key: norm(name) })));
