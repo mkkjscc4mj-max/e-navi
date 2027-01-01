@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <div id="map" aria-label="Karte"></div>
@@ -68,6 +68,8 @@
   <form method="dialog"><h2 id="tRange">Wie weit kommst du noch?</h2><button class="x" aria-label="Schließen">✕</button></form>
   <div class="count"><button id="less" aria-label="10 Kilometer weniger">−</button><label><input id="km" type="text" inputmode="numeric" maxlength="3" aria-label="Restkilometer"> km</label><button id="plus" aria-label="10 Kilometer mehr">+</button></div>
   <div class="four" id="quick"></div>
+  <div class="percent"><label for="pc">Ladestand laut Auto (%)</label><input id="pc" type="text" inputmode="numeric" maxlength="3" placeholder="z. B. 49" aria-describedby="pcNote"></div>
+  <p id="pcNote" role="status"></p>
   <p id="kwLabel">Ladeleistung mindestens <small>(gilt auch für die Route)</small></p>
   <div class="four" id="kws" role="group" aria-labelledby="kwLabel"></div>
   <button id="findNear" class="big">Nächste Säule suchen</button>
@@ -99,6 +101,6 @@
   <a id="sEwe" class="big plain" href="https://apps.apple.com/de/app/id1632031984" target="_blank" rel="noopener">EWE Go öffnen</a>
 </dialog>
 
-<script type="module" src="app.js?v=5"></script>
+<script type="module" src="app.js?v=6"></script>
 </body>
 </html>

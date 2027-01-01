@@ -60,11 +60,11 @@ test('mitgelieferte Säulen', () => {
 });
 
 test('Sprache: Säulensuche', () => {
-  assert.deepEqual(c.parseSpeech('Ich habe noch 50 km Reichweite, such die nächste 300 kW Ladesäule.'), { type: 'near', km: 50, kw: 300 });
-  assert.deepEqual(c.parseSpeech('fünfzig Kilometer dreihundert Kilowatt'), { type: 'near', km: 50, kw: 300 });
-  assert.deepEqual(c.parseSpeech('Nächste 150er Säule'), { type: 'near', km: null, kw: 150 });
-  assert.deepEqual(c.parseSpeech('Nächste Ladesäule'), { type: 'near', km: null, kw: null });
-  assert.deepEqual(c.parseSpeech('80 Kilometer, Leistung egal'), { type: 'near', km: 80, kw: 0 });
+  assert.deepEqual(c.parseSpeech('Ich habe noch 50 km Reichweite, such die nächste 300 kW Ladesäule.'), { type: 'near', km: 50, kw: 300, percent: null });
+  assert.deepEqual(c.parseSpeech('fünfzig Kilometer dreihundert Kilowatt'), { type: 'near', km: 50, kw: 300, percent: null });
+  assert.deepEqual(c.parseSpeech('Nächste 150er Säule'), { type: 'near', km: null, kw: 150, percent: null });
+  assert.deepEqual(c.parseSpeech('Nächste Ladesäule'), { type: 'near', km: null, kw: null, percent: null });
+  assert.deepEqual(c.parseSpeech('80 Kilometer, Leistung egal'), { type: 'near', km: 80, kw: 0, percent: null });
 });
 
 test('Sprache: Ziele und Ende', () => {
@@ -118,4 +118,12 @@ test('Rast- und WC-Daten sind plausibel', () => {
   const rast = read('rast').rows, tiles = read('wc/index');
   assert.ok(rast.length > 20000 && rast.every((x) => x.length === 6 && x[0] > 27 && x[0] < 72));
   for (const k of tiles) { const [a, b] = k.split('_').map(Number); for (const x of read('wc/' + k)) assert.ok(x[0] >= a - 1e-4 && x[0] <= a + 2.0001 && x[1] >= b - 1e-4 && x[1] <= b + 2.0001, k); }
+});
+
+test('Verbrauch aus Reichweite und Ladestand laut Auto', () => {
+  const u = c.useFrom(car, 144, 49);
+  assert.equal(u, 26.2);
+  near(144 / c.kmPerPercent({ kwh: 77, use: u }), 49, 0.1);
+  assert.equal(c.useFrom(car, 5, 90), null);
+  assert.equal(c.parseSpeech('144 Kilometer, 49 Prozent').percent, 49);
 });

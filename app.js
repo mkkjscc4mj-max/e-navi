@@ -1,5 +1,5 @@
 import * as maplibregl from './vendor/maplibre-gl.mjs';
-import { RouteLine, advise, bearing, corridor, decodeShape, distance, fmtKm, fmtTime, hub, isEWE, latin, kmPerPercent, nearby, parseSpeech, plan, sayKm, unpack } from './core.js?v=5';
+import { RouteLine, advise, bearing, corridor, decodeShape, distance, fmtKm, fmtTime, hub, isEWE, latin, kmPerPercent, nearby, parseSpeech, plan, sayKm, unpack, useFrom } from './core.js?v=6';
 
 const VALHALLA = 'https://valhalla1.openstreetmap.de';
 const PHOTON = 'https://photon.komoot.io/api/';
@@ -620,6 +620,10 @@ function command(text) {
   if (c.type === 'rest') return nextRest(c.wc);
   if (c.type === 'near') {
     if (c.kw != null) { cfg.kw = Math.min(c.kw, 400); save(); }
+    if (c.percent && c.percent <= 100) {
+      if (!c.km) cfg.soc = c.percent;
+      else if (!calibrate(c.km, c.percent)) { const t = 'Reichweite und Prozent passen nicht zusammen. Bitte sag es noch einmal.'; note(t); return say(t); }
+    }
     return findNearest(Math.min(c.km || range(), 100 * per()));
   }
   const key = norm(c.name), hit = places.find((p) => p.key === key);
@@ -643,17 +647,34 @@ function runQueued() {
 
 const kmNow = () => Number($('km').value.replace(/\D/g, '')) || 0;
 function setKm(v) {
-  $('km').value = Math.max(5, Math.min(Math.round(100 * per()), v));
+  $('km').value = Math.max(5, Math.min(900, v));
   for (const b of $('quick').children) b.classList.toggle('plain', Number(b.value) !== kmNow());
 }
 $('quick').replaceChildren(...[30, 50, 80, 120].map((k) => { const b = document.createElement('button'); b.className = 'big plain'; b.value = k; b.textContent = k + ' km'; b.onclick = () => setKm(k); return b; }));
 const showKw = () => { for (const b of $('kws').children) { const on = Number(b.value) === cfg.kw; b.classList.toggle('plain', !on); b.setAttribute('aria-pressed', on); } };
 $('kws').replaceChildren(...[0, 150, 200, 300].map((k) => { const b = document.createElement('button'); b.className = 'big'; b.value = k; b.textContent = k ? `${k} kW` : 'Egal'; b.onclick = () => { cfg.kw = k; save(); showKw(); refresh(); }; return b; }));
-$('openRange').onclick = () => { showKw(); setKm(Math.round(range())); $('dRange').showModal(); };
+$('openRange').onclick = () => { showKw(); $('pc').value = ''; $('pcNote').textContent = 'Mit beiden Werten lernt die App den echten Verbrauch.'; setKm(Math.round(range())); $('dRange').showModal(); };
 $('less').onclick = () => setKm(kmNow() - 10);
 $('plus').onclick = () => setKm(kmNow() + 10);
-$('findNear').onclick = () => { const k = kmNow(); if (!k) return; $('dRange').close(); say(' '); findNearest(Math.min(k, 100 * per())); };
-$('takeRange').onclick = () => { const k = kmNow(); if (!k) return; cfg.soc = Math.min(100, k / per()); warned = false; save(); $('dRange').close(); refresh(); };
+/** Stimmt den Verbrauch auf die Anzeige im Auto ab. false, wenn die Werte nicht zusammenpassen können. */
+function calibrate(km, percent) {
+  if (!percent) return true;
+  const use = useFrom(car(), km, percent);
+  if (!use) return false;
+  cfg.cars[cfg.car] = { ...car(), use };
+  cfg.soc = percent;
+  save();
+  return true;
+}
+function takeRange() {
+  const k = kmNow();
+  if (!k) return 0;
+  if (!calibrate(k, Number($('pc').value.replace(/\D/g, '')))) { $('pcNote').textContent = 'Diese beiden Werte passen nicht zusammen. Bitte prüfe sie noch einmal.'; return 0; }
+  $('dRange').close();
+  return Math.min(k, 100 * per());
+}
+$('findNear').onclick = () => { const k = takeRange(); if (!k) return; say(' '); findNearest(k); };
+$('takeRange').onclick = () => { const k = takeRange(); if (!k) return; cfg.soc = k / per(); warned = false; save(); refresh(); };
 
 function fillCar() {
   $('car').replaceChildren(...cfg.cars.map((c, i) => new Option(c.name, i, false, i === cfg.car)));

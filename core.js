@@ -88,6 +88,11 @@ export function corridor(stations, line, max = 3) {
 
 export const isEWE = (s) => s.op === 'EWE Go';
 export const kmPerPercent = (car) => car.kwh / car.use;
+/** Verbrauch in kWh/100 km, der zu Restreichweite und Ladestand laut Auto passt; null bei unmöglichen Werten. */
+export function useFrom(car, km, percent) {
+  const use = Math.round(car.kwh * percent / km * 10) / 10;
+  return percent > 0 && percent <= 100 && use >= 8 && use <= 60 ? use : null;
+}
 
 /** opt: { car, reserve, partners } */
 export function advise(list, total, km, soc, opt, skip = new Set()) {
@@ -147,9 +152,10 @@ export function parseSpeech(text) {
   const low = t.toLowerCase().replace(/[a-zäöüß]+/g, (w) => WORDS[w] ?? w);
   if (/^(stopp?|beenden|abbrechen)$|navigation (beenden|stopp?en|abbrechen)/.test(low)) return { type: 'stop' };
   const km = low.match(/(\d+)(?:[.,]\d+)?\s*(?:km|kilometer)/), kw = low.match(/(\d+)\s*(?:kw|kilowatt)/) ?? low.match(/([1-4]\d0)er/);
+  const pc = low.match(/(\d+)\s*(?:%|prozent)/);
   if (!km && !kw && /\b(wc|klo|toiletten?)\b/.test(low)) return { type: 'rest', wc: true };
   if (!km && !kw && /\b(rastplatz|raststätte|rasthof|rast|pause|parkplatz)\b/.test(low)) return { type: 'rest', wc: false };
-  if (km || kw || /säule|ladestation|reichweite|aufladen|\bladen\b/.test(low)) return { type: 'near', km: km ? Number(km[1]) : null, kw: kw ? Number(kw[1]) : /egal/.test(low) ? 0 : null };
+  if (km || kw || pc || /säule|ladestation|reichweite|aufladen|\bladen\b/.test(low)) return { type: 'near', km: km ? Number(km[1]) : null, kw: kw ? Number(kw[1]) : /egal/.test(low) ? 0 : null, percent: pc ? Number(pc[1]) : null };
   const name = t.replace(/^(?:bitte\s+)?(?:ich (?:möchte|will|muss)\s+|navigier\w*\s+|navigation\s+|route\s+|fahr\w*\s+|bring\w*\s+|führ\w*\s+)?(?:(?:mich|uns|wir)\s+)?(?:bitte\s+)?(?:(?:nach|zum|zur|zu|in die|in den)\s+)?/i, '').replace(/\s+(?:fahren|navigieren|bitte)$/i, '').trim();
   return name ? { type: 'goal', name } : null;
 }
